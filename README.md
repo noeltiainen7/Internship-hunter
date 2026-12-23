@@ -3,7 +3,7 @@
 A Python tool that finds internships and ranks them by how well they fit me, using the Claude API.
 
 ## Why I built it
-I'm looking for a summer internship for 2027 and started thinking about how I could make the process faster, better suited to my own requirements, and a bit more fun as well. Building this also gave me real experience in solving everyday problems with the help of AI, which is becoming more valuable every day.
+I am looking for a summer internship for 2027 and started thinking about how I could make the process faster, better suited to my own requirements, and a bit more fun as well. Building this also gave me real experience in solving everyday problems with the help of AI, which is becoming more valuable every day.
 ## How it works
 1. `find_postings.py` searches the web for open internships
 2. I check the links and save the good postings as text files
