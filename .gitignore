@@ -1,0 +1,8 @@
+.env
+profile.txt
+notes.md
+ranking.csv
+postings/
+posting1.txt
+practice.py
+__pycache__/
