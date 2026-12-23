@@ -1,5 +1,5 @@
 # Internship Hunter
-
+![Internship Hunter scoring a made-up posting for a made-up student](screenshot.png)
 A Python tool that finds internships and ranks them by how well they fit me, using the Claude API.
 
 ## Why I built it
@@ -29,14 +29,14 @@ I started this project with almost no coding skills and only a vague idea of how
 
 - **Python by building.** I began with a simple keyword matcher to learn the basics, such as lists, loops, functions and reading files. The AI version was then built on top of the same ideas.
 - **How AI models and APIs work in practice.** I learned how to send a request, get structured data back and use it in my own code. My program also crashed once because the model's reply started with a "thinking" block instead of the answer, which taught me to read error messages and not to assume what a reply looks like.
-- **AI makes mistakes, so its output has to be checked.** The search returned a job that no longer existed, and the AI once assumed that I wouldn't need to relocate just because I'm Finnish.
+- **AI makes mistakes, so its output has to be checked.** The search returned a job that didn't exist, and the AI once assumed that I wouldn't need to relocate just because I'm Finnish.
 - **A clear problem makes improving a process much easier.** My scores and the AI's didn't match at first, because it judged whether I *could* do a job and I judged whether I *wanted* it. Once I saw that, the fix was simple.
 - **Defining the work is only half of it.** The other half is fine-tuning the small things you don't think of at first. Adding a few lines about my interests to my profile and splitting the score in two changed the ranking more than anything else.
 
 ## Limitations
 - Tested on only 8 postings
 - Scores change by several points between runs
-- The search can return jobs that no longer exist, so links are checked by hand
+- The search can return jobs that don't exist, so links are checked by hand
 
 ## Run it yourself
 ```
