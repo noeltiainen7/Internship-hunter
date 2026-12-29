@@ -4,7 +4,7 @@ from contextlib import closing
 from datetime import date
 from config import DATABASE_FILE, STATUSES
 
-# Columns that Milestone 2 added to the table
+# Columns that were added after Milestone 1
 NEW_COLUMNS = {
     "application_start": "TEXT",
     "work_period": "TEXT",
@@ -16,6 +16,8 @@ NEW_COLUMNS = {
     "competition_reasons": "TEXT",
     # The names of the fields I have changed myself, such as "company,city"
     "edited_fields": "TEXT NOT NULL DEFAULT ''",
+    # Things I should check, such as "Check the dates". One on each line.
+    "marks": "TEXT NOT NULL DEFAULT ''",
 }
 
 # The AI always replaces these when it scores a posting
@@ -66,6 +68,16 @@ def create_table():
         for column, column_type in NEW_COLUMNS.items():
             if column not in existing:
                 connection.execute(f"ALTER TABLE postings ADD COLUMN {column} {column_type}")
+
+        # Links that the inbox has read and skipped, so it doesn't pay for them again
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS skipped_links (
+                link TEXT PRIMARY KEY,
+                title TEXT,
+                reason TEXT NOT NULL,
+                date_skipped TEXT NOT NULL
+            )
+        """)
         connection.commit()
 
 
@@ -163,6 +175,28 @@ def get_posting(posting_id):
 def get_all_postings():
     with closing(connect()) as connection:
         return connection.execute("SELECT * FROM postings").fetchall()
+
+
+def skip_link(link, title, reason):
+    with closing(connect()) as connection:
+        connection.execute(
+            "INSERT OR REPLACE INTO skipped_links VALUES (?, ?, ?, ?)",
+            [link, title, reason, date.today().isoformat()],
+        )
+        connection.commit()
+
+
+def get_skipped_links():
+    with closing(connect()) as connection:
+        return connection.execute(
+            "SELECT * FROM skipped_links ORDER BY date_skipped DESC"
+        ).fetchall()
+
+
+def clear_skipped_links():
+    with closing(connect()) as connection:
+        connection.execute("DELETE FROM skipped_links")
+        connection.commit()
 
 
 # True if this file from the postings folder has been imported before

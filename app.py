@@ -3,21 +3,26 @@ import streamlit as st
 from config import (
     DEADLINE_WARNING_DAYS,
     LOW_COMPETITION_FROM,
+    MAX_COST_PER_RUN,
+    MAX_NEW_POSTINGS_PER_RUN,
     MEDIUM_COMPETITION_FROM,
     STATUSES,
     WEIGHTS,
 )
 from database import (
     add_posting,
+    clear_skipped_links,
     create_table,
     get_all_postings,
     get_posting,
+    get_skipped_links,
     save_ai_result,
     save_my_changes,
     update_posting,
 )
 from drafting import write_draft
-from scoring import ScoringError, estimate_cost, score_posting
+from inbox import TEXT_INCOMPLETE, TEXT_MISSING, find_new_internships
+from scoring import ScoringError, new_usage, score_posting
 
 
 # ---------- Small helpers ----------
@@ -61,6 +66,14 @@ def number_text(number):
     return "-" if number is None else str(number)
 
 
+def usage_text(usage):
+    return (
+        f"Tokens: {usage['input']:,} in, {usage['output']:,} out. "
+        f"Web searches: {usage['searches']}. "
+        f"Estimated cost: {usage['cost']:.4f} US dollars."
+    )
+
+
 # The reasons are stored with one on each line
 def show_reasons(reasons):
     for reason in (reasons or "").splitlines():
@@ -96,7 +109,7 @@ def open_posting(posting_id):
 
 # Scores the given postings and remembers what to tell about it afterwards
 def run_scoring(postings):
-    usage = {"input": 0, "output": 0}
+    usage = new_usage()
     errors = []
     bar = st.progress(0.0)
 
@@ -120,26 +133,84 @@ def show_last_run():
     run = st.session_state.pop("last_run", None)
     if run is None:
         return
-    usage = run["usage"]
-    st.info(
-        f"Postings scored: {run['scored']}. "
-        f"Tokens: {usage['input']:,} in, {usage['output']:,} out. "
-        f"Estimated cost: {estimate_cost(usage):.4f} US dollars."
-    )
+    st.info(f"Postings scored: {run['scored']}. {usage_text(run['usage'])}")
     for error in run["errors"]:
         st.error(error)
+
+
+# ---------- Finding new internships ----------
+
+def show_inbox_button():
+    if st.button("Find new internships", type="primary"):
+        progress = st.empty()
+        st.session_state["inbox_summary"] = find_new_internships(progress.info)
+        st.rerun()
+    st.caption(
+        f"Saves at most {MAX_NEW_POSTINGS_PER_RUN} new postings and "
+        f"costs at most about {MAX_COST_PER_RUN:.2f} US dollars. Takes a few minutes."
+    )
+
+
+# Stays on the page until it is closed or a new run is made
+def show_inbox_summary():
+    summary = st.session_state.get("inbox_summary")
+    if summary is None:
+        return
+
+    with st.container(border=True):
+        st.subheader("Last search")
+        st.write(
+            f"Found {summary['found']} links. "
+            f"Already saved: {summary['already_saved']}. "
+            f"Skipped in an earlier run: {summary['skipped_before']}. "
+            f"Left for the next run: {summary['not_opened']}."
+        )
+        st.write(f"**Saved: {len(summary['saved'])}**")
+        for name, link, marks in summary["saved"]:
+            st.write("-", name, f":orange[({marks})]" if marks else "", link)
+        st.write(f"**Skipped: {len(summary['skipped'])}**")
+        for name, link, reason in summary["skipped"]:
+            st.write("-", name, f"({reason})", link)
+        for problem in summary["problems"]:
+            st.warning(problem)
+        st.caption(usage_text(summary["usage"]))
+        if st.button("Close"):
+            st.session_state["inbox_summary"] = None
+            st.rerun()
+
+
+def show_skipped_links():
+    skipped = get_skipped_links()
+    if not skipped:
+        st.info("No skipped links.")
+        return
+
+    st.write("The search doesn't open these again. Clear the list to give them a new chance.")
+    if st.button(f"Clear all {len(skipped)} skipped links"):
+        clear_skipped_links()
+        st.rerun()
+    for row in skipped:
+        st.write("-", row["title"], f"({row['reason']})", row["date_skipped"], row["link"])
 
 
 # ---------- List view ----------
 
 def show_list(sort_by, status_filter):
+    show_inbox_button()
+    show_inbox_summary()
+
     postings = get_all_postings()
     if not postings:
-        st.info("No postings yet. Run import_postings.py or add one in the other tab.")
+        st.info("No postings yet. Find new ones, or add one in the next tab.")
         return
 
-    if st.button(f"Rescore all {len(postings)} postings"):
-        run_scoring(postings)
+    # Without a complete text there is nothing fair to score
+    can_score = [
+        p for p in postings
+        if p["text"].strip() != "" and TEXT_INCOMPLETE not in p["marks"]
+    ]
+    if can_score and st.button(f"Rescore all {len(can_score)} postings"):
+        run_scoring(can_score)
         st.rerun()
 
     if status_filter != "All":
@@ -167,6 +238,8 @@ def show_list(sort_by, status_filter):
         if company.button(posting["company"] or "(no company)", key=f"open_{posting['id']}"):
             open_posting(posting["id"])
         role.write(posting["role"] or "-")
+        for mark in posting["marks"].splitlines():
+            role.write(f":orange[{mark}]")
         deadline.write(deadline_text(posting))
         status.write(posting["status"])
 
@@ -192,6 +265,10 @@ def show_add_form():
 
 def show_scores(posting):
     st.subheader("Scores")
+
+    if posting["text"].strip() == "":
+        st.write("Paste the posting text under Details and save. Then you can score it.")
+        return
 
     button_text = "Score it" if posting["score"] is None else "Rescore"
     if st.button(button_text):
@@ -268,11 +345,18 @@ def show_details(posting):
         if posting["deadline_flag"]:
             deadline_is_correct = st.checkbox("I have checked that this deadline is correct")
         work_period = st.text_input("Work period", value=posting["work_period"] or "")
+        marks = posting["marks"].splitlines()
+        if marks:
+            marks = st.multiselect("Things to check (remove when done)", marks, default=marks)
         text = st.text_area("Full posting", value=posting["text"], height=400)
         submitted = st.form_submit_button("Save changes")
 
     if submitted:
-        if text.strip() == "":
+        if text != posting["text"]:
+            # New text was pasted in, so the marks about the text are done
+            marks = [mark for mark in marks if mark not in (TEXT_MISSING, TEXT_INCOMPLETE)]
+
+        if text.strip() == "" and posting["text"] != "":
             st.warning("The posting text can't be empty. Nothing was saved.")
         else:
             save_my_changes(
@@ -288,6 +372,7 @@ def show_details(posting):
                 deadline=deadline.isoformat() if deadline else None,
                 work_period=work_period.strip(),
                 text=text,
+                marks="\n".join(marks),
             )
             st.toast("Saved")
             st.rerun()
@@ -306,6 +391,9 @@ def create_draft(posting, motivation):
 
 def show_draft(posting):
     st.subheader("Application draft")
+    if posting["text"].strip() == "":
+        st.write("A draft needs the posting text.")
+        return
     motivation = st.text_area("Why do you want this job?", height=120)
 
     if st.button("Write a draft"):
@@ -343,6 +431,8 @@ def show_posting(posting):
 
     st.header(posting["company"] or "(no company)")
     st.write(posting["role"] or "No role", "|", posting["city"] or "No city")
+    for mark in posting["marks"].splitlines():
+        st.warning(mark)
     show_deadline(posting)
     st.write("Applications open:", posting["application_start"] or "-")
     st.write("Work period:", posting["work_period"] or "-")
@@ -370,10 +460,12 @@ sort_by = st.sidebar.selectbox("Sort by", ["Score", "Deadline"])
 status_filter = st.sidebar.selectbox("Show status", ["All"] + STATUSES)
 
 if st.session_state["open_id"] is None:
-    list_tab, add_tab = st.tabs(["My postings", "Add a posting"])
+    list_tab, add_tab, skipped_tab = st.tabs(["My postings", "Add a posting", "Skipped links"])
     with list_tab:
         show_list(sort_by, status_filter)
     with add_tab:
         show_add_form()
+    with skipped_tab:
+        show_skipped_links()
 else:
     show_posting(get_posting(st.session_state["open_id"]))

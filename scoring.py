@@ -3,11 +3,10 @@ import re
 from datetime import date
 import anthropic
 from dotenv import load_dotenv
-from config import SCORING_MODEL, TOKEN_PRICES, WEIGHTS
+from config import SCORING_MODEL, SEARCH_PRICE, TOKEN_PRICES, WEIGHTS
 
 load_dotenv()
 client = anthropic.Anthropic()
-price = TOKEN_PRICES[SCORING_MODEL]
 
 # Reads profile.txt
 with open("profile.txt", encoding="utf-8") as f:
@@ -19,7 +18,50 @@ class ScoringError(Exception):
     pass
 
 
+# ---------- Counting tokens and cost ----------
+
+def new_usage():
+    return {"input": 0, "output": 0, "searches": 0, "cost": 0.0}
+
+
+# Adds one AI call to the usage. The cost is an estimate in US dollars.
+def count_usage(usage, message, model):
+    tokens = message.usage
+    # Cached tokens are counted at the full price, so the estimate is never too low
+    tokens_in = (
+        tokens.input_tokens
+        + (tokens.cache_creation_input_tokens or 0)
+        + (tokens.cache_read_input_tokens or 0)
+    )
+    searches = tokens.server_tool_use.web_search_requests if tokens.server_tool_use else 0
+
+    usage["input"] = usage["input"] + tokens_in
+    usage["output"] = usage["output"] + tokens.output_tokens
+    usage["searches"] = usage["searches"] + searches
+
+    price = TOKEN_PRICES[model]
+    usage["cost"] = (
+        usage["cost"]
+        + tokens_in * price["input"] / 1_000_000
+        + tokens.output_tokens * price["output"] / 1_000_000
+        + searches * SEARCH_PRICE
+    )
+
+
 # ---------- What the AI's reply must look like ----------
+
+# Tells the API that the reply must be JSON with exactly these fields
+def json_format(fields):
+    return {
+        "type": "json_schema",
+        "schema": {
+            "type": "object",
+            "properties": fields,
+            "required": list(fields),
+            "additionalProperties": False,
+        },
+    }
+
 
 SCORE_WITH_REASONS = {
     "type": "object",
@@ -35,7 +77,7 @@ SCORE_WITH_REASONS = {
 TEXT_OR_NULL = {"type": ["string", "null"]}
 NUMBER_OR_NULL = {"type": ["integer", "null"]}
 
-FIELDS = {
+REPLY_FORMAT = json_format({
     "company": TEXT_OR_NULL,
     "role": TEXT_OR_NULL,
     "city": TEXT_OR_NULL,
@@ -49,17 +91,7 @@ FIELDS = {
     "ease_of_entry": SCORE_WITH_REASONS,
     "skill_fit": SCORE_WITH_REASONS,
     "interest_fit": SCORE_WITH_REASONS,
-}
-
-REPLY_FORMAT = {
-    "type": "json_schema",
-    "schema": {
-        "type": "object",
-        "properties": FIELDS,
-        "required": list(FIELDS),
-        "additionalProperties": False,
-    },
-}
+})
 
 
 # ---------- Asking the AI ----------
@@ -112,8 +144,7 @@ def ask_ai(posting_text, usage):
         messages=[{"role": "user", "content": build_prompt(posting_text)}],
         output_config={"format": REPLY_FORMAT},
     )
-    usage["input"] = usage["input"] + message.usage.input_tokens
-    usage["output"] = usage["output"] + message.usage.output_tokens
+    count_usage(usage, message, SCORING_MODEL)
 
     if message.stop_reason != "end_turn":
         raise ValueError(f"the reply was not finished ({message.stop_reason})")
@@ -134,9 +165,14 @@ def ask_ai(posting_text, usage):
 
 # ---------- Checking the facts ----------
 
-# Makes all spaces and line breaks the same, so only the words are compared
+# Makes all spaces and line breaks the same and removes the stars that web pages
+# use for bold text, so only the words are compared
+def only_words(text):
+    return " ".join(text.replace("*", "").split())
+
+
 def is_in_text(quote, text):
-    return " ".join(quote.split()) in " ".join(text.split())
+    return only_words(quote) in only_words(text)
 
 
 # The first time this day comes up on or after the start date
@@ -222,8 +258,3 @@ def score_posting(posting, usage):
     result["deadline_sentence"] = sentence
     result["deadline_flag"] = flag
     return result
-
-
-# In US dollars
-def estimate_cost(usage):
-    return (usage["input"] * price["input"] + usage["output"] * price["output"]) / 1_000_000
