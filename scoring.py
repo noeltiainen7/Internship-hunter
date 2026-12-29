@@ -1,6 +1,7 @@
 import json
 import anthropic
 from dotenv import load_dotenv
+from config import SCORING_MODEL
 
 load_dotenv()
 client = anthropic.Anthropic()
@@ -35,7 +36,7 @@ Reply with only a JSON object with these fields:
 """
 
     message = client.messages.create(
-        model="claude-haiku-5-5",
+        model=SCORING_MODEL,
         max_tokens=4000,
         messages=[{"role": "user", "content": prompt}],
     )

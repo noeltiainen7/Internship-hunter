@@ -1,3 +1,4 @@
+from config import DRAFT_MODEL
 from scoring import client, profile
 
 
@@ -27,7 +28,7 @@ Rules:
 """
 
     message = client.messages.create(
-        model="claude-sonnet-5-6",
+        model=DRAFT_MODEL,
         max_tokens=4000,
         messages=[{"role": "user", "content": prompt}],
     )
