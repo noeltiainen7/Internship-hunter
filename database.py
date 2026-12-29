@@ -4,6 +4,30 @@ from contextlib import closing
 from datetime import date
 from config import DATABASE_FILE, STATUSES
 
+# Columns that Milestone 2 added to the table
+NEW_COLUMNS = {
+    "application_start": "TEXT",
+    "work_period": "TEXT",
+    "deadline_sentence": "TEXT",
+    "deadline_flag": "TEXT",
+    "chance": "INTEGER",
+    "skill_reasons": "TEXT",
+    "interest_reasons": "TEXT",
+    "chance_reasons": "TEXT",
+    # The names of the fields I have changed myself, such as "company,city"
+    "edited_fields": "TEXT NOT NULL DEFAULT ''",
+}
+
+# The AI always replaces these when it scores a posting
+SCORE_FIELDS = [
+    "score", "skill_fit", "interest_fit", "chance",
+    "skill_reasons", "interest_reasons", "chance_reasons",
+]
+
+# The AI fills these in, but never if I have changed them myself.
+# The deadline works the same way, but it has its own rules below.
+FACT_FIELDS = ["company", "role", "city", "application_start", "work_period"]
+
 
 def connect():
     connection = sqlite3.connect(DATABASE_FILE)
@@ -12,7 +36,8 @@ def connect():
     return connection
 
 
-# Does nothing if the table already exists
+# Creates the table, or adds the new columns to an older one.
+# Does nothing if everything is already there.
 def create_table():
     with closing(connect()) as connection:
         connection.execute("""
@@ -36,6 +61,11 @@ def create_table():
                 source_file TEXT UNIQUE
             )
         """)
+
+        existing = [row["name"] for row in connection.execute("PRAGMA table_info(postings)")]
+        for column, column_type in NEW_COLUMNS.items():
+            if column not in existing:
+                connection.execute(f"ALTER TABLE postings ADD COLUMN {column} {column_type}")
         connection.commit()
 
 
@@ -70,6 +100,57 @@ def update_posting(posting_id, **fields):
             list(fields.values()) + [posting_id],
         )
         connection.commit()
+
+
+# Saves the details form and remembers which fields I changed
+def save_my_changes(posting_id, deadline_is_correct, **fields):
+    posting = get_posting(posting_id)
+    edited = [name for name in posting["edited_fields"].split(",") if name != ""]
+
+    for name in FACT_FIELDS + ["deadline"]:
+        # "or None" makes an empty text and a missing value count as the same
+        changed = (fields[name] or None) != (posting[name] or None)
+        if changed and name not in edited:
+            edited.append(name)
+        if changed and name == "deadline":
+            # The old sentence and flag were about the old date
+            fields["deadline_sentence"] = None
+            fields["deadline_flag"] = None
+
+    if deadline_is_correct:
+        fields["deadline_flag"] = None
+        if "deadline" not in edited:
+            edited.append("deadline")
+
+    update_posting(posting_id, edited_fields=",".join(edited), **fields)
+
+
+# Saves what the AI found, without touching the fields I have changed
+def save_ai_result(posting_id, result):
+    posting = get_posting(posting_id)
+    edited = posting["edited_fields"].split(",")
+
+    fields = {}
+    for name in SCORE_FIELDS:
+        fields[name] = result[name]
+
+    for name in FACT_FIELDS:
+        # If the AI found nothing, the old value stays
+        if result[name] and name not in edited:
+            fields[name] = result[name]
+
+    if "deadline" not in edited:
+        if result["deadline"]:
+            fields["deadline"] = result["deadline"]
+            fields["deadline_sentence"] = result["deadline_sentence"]
+            fields["deadline_flag"] = result["deadline_flag"]
+        elif posting["deadline"]:
+            # Keep the deadline we have, but it is not confirmed by the text
+            fields["deadline_flag"] = "check this"
+        else:
+            fields["deadline_flag"] = result["deadline_flag"]
+
+    update_posting(posting_id, **fields)
 
 
 def get_posting(posting_id):

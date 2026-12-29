@@ -1,15 +1,23 @@
 from datetime import date
 import streamlit as st
-from config import DEADLINE_WARNING_DAYS, STATUSES
+from config import (
+    CHANCE_HIGH_FROM,
+    CHANCE_MEDIUM_FROM,
+    DEADLINE_WARNING_DAYS,
+    STATUSES,
+    WEIGHTS,
+)
 from database import (
     add_posting,
     create_table,
     get_all_postings,
     get_posting,
+    save_ai_result,
+    save_my_changes,
     update_posting,
 )
 from drafting import write_draft
-from scoring import score_posting
+from scoring import ScoringError, estimate_cost, score_posting
 
 
 # ---------- Small helpers ----------
@@ -24,12 +32,38 @@ def days_left(posting):
 def deadline_text(posting):
     days = days_left(posting)
     if days is None:
-        return "No deadline"
-    if days < 0:
-        return f":gray[{posting['deadline']} (passed)]"
-    if days <= DEADLINE_WARNING_DAYS:
-        return f":red-background[**{posting['deadline']} ({days} days left)**]"
-    return posting["deadline"]
+        text = "No deadline"
+    elif days < 0:
+        text = f":gray[{posting['deadline']} (passed)]"
+    elif days <= DEADLINE_WARNING_DAYS:
+        text = f":red-background[**{posting['deadline']} ({days} days left)**]"
+    else:
+        text = posting["deadline"]
+
+    if posting["deadline_flag"]:
+        text = f"{text} :orange[({posting['deadline_flag']})]"
+    return text
+
+
+# Shown as a word, because a number would look like an exact probability
+def chance_text(posting):
+    if posting["chance"] is None:
+        return "-"
+    if posting["chance"] >= CHANCE_HIGH_FROM:
+        return "High"
+    if posting["chance"] >= CHANCE_MEDIUM_FROM:
+        return "Medium"
+    return "Low"
+
+
+def number_text(number):
+    return "-" if number is None else str(number)
+
+
+# The reasons are stored with one on each line
+def show_reasons(reasons):
+    for reason in (reasons or "").splitlines():
+        st.write("-", reason)
 
 
 # Highest score first, postings without a score last
@@ -57,6 +91,44 @@ def open_posting(posting_id):
     st.rerun()
 
 
+# ---------- Scoring ----------
+
+# Scores the given postings and remembers what to tell about it afterwards
+def run_scoring(postings):
+    usage = {"input": 0, "output": 0}
+    errors = []
+    bar = st.progress(0.0)
+
+    for number, posting in enumerate(postings):
+        bar.progress(number / len(postings), text=f"Scoring {number + 1} of {len(postings)}...")
+        try:
+            result = score_posting(posting, usage)
+            save_ai_result(posting["id"], result)
+        except ScoringError as error:
+            errors.append(f"{posting['company'] or 'New posting'} was not scored. {error}")
+
+    st.session_state["last_run"] = {
+        "scored": len(postings) - len(errors),
+        "errors": errors,
+        "usage": usage,
+    }
+
+
+# Shown once, right after a run
+def show_last_run():
+    run = st.session_state.pop("last_run", None)
+    if run is None:
+        return
+    usage = run["usage"]
+    st.info(
+        f"Postings scored: {run['scored']}. "
+        f"Tokens: {usage['input']:,} in, {usage['output']:,} out. "
+        f"Estimated cost: {estimate_cost(usage):.4f} US dollars."
+    )
+    for error in run["errors"]:
+        st.error(error)
+
+
 # ---------- List view ----------
 
 def show_list(sort_by, status_filter):
@@ -64,6 +136,10 @@ def show_list(sort_by, status_filter):
     if not postings:
         st.info("No postings yet. Run import_postings.py or add one in the other tab.")
         return
+
+    if st.button(f"Rescore all {len(postings)} postings"):
+        run_scoring(postings)
+        st.rerun()
 
     if status_filter != "All":
         postings = [p for p in postings if p["status"] == status_filter]
@@ -76,14 +152,17 @@ def show_list(sort_by, status_filter):
     else:
         postings.sort(key=deadline_order)
 
-    widths = [1, 3, 4, 3, 2]
-    titles = ["Score", "Company", "Role", "Deadline", "Status"]
+    widths = [1, 1, 1, 1, 3, 4, 3, 2]
+    titles = ["Total", "Interest", "Skill", "Chance", "Company", "Role", "Deadline", "Status"]
     for column, title in zip(st.columns(widths), titles):
         column.write(f"**{title}**")
 
     for posting in postings:
-        score, company, role, deadline, status = st.columns(widths)
-        score.write("-" if posting["score"] is None else str(posting["score"]))
+        total, interest, skill, chance, company, role, deadline, status = st.columns(widths)
+        total.write(f"**{number_text(posting['score'])}**")
+        interest.write(number_text(posting["interest_fit"]))
+        skill.write(number_text(posting["skill_fit"]))
+        chance.write(chance_text(posting))
         if company.button(posting["company"] or "(no company)", key=f"open_{posting['id']}"):
             open_posting(posting["id"])
         role.write(posting["role"] or "-")
@@ -95,26 +174,16 @@ def show_list(sort_by, status_filter):
 
 def show_add_form():
     with st.form("add"):
-        text = st.text_area("Posting text (required)", height=250)
-        company = st.text_input("Company")
-        role = st.text_input("Role")
-        city = st.text_input("City")
-        link = st.text_input("Link")
-        deadline = st.date_input("Deadline", value=None)
-        submitted = st.form_submit_button("Add posting")
+        text = st.text_area("Paste the posting text. The AI fills in the rest.", height=300)
+        submitted = st.form_submit_button("Add and score")
 
     if submitted:
         if text.strip() == "":
             st.warning("Paste the posting text first.")
         else:
-            new_id = add_posting(
-                text=text,
-                company=company.strip(),
-                role=role.strip(),
-                city=city.strip(),
-                link=link.strip(),
-                deadline=deadline.isoformat() if deadline else None,
-            )
+            # Saved before scoring, so the text is safe even if the AI fails
+            new_id = add_posting(text=text)
+            run_scoring([get_posting(new_id)])
             open_posting(new_id)
 
 
@@ -123,34 +192,55 @@ def show_add_form():
 def show_scores(posting):
     st.subheader("Scores")
 
+    button_text = "Score it" if posting["score"] is None else "Rescore"
+    if st.button(button_text):
+        run_scoring([posting])
+        st.rerun()
+
     if posting["score"] is None:
         st.write("Not scored yet.")
-        if st.button("Score it"):
-            with st.spinner("Scoring..."):
-                result = score_posting(posting["text"])
-            update_posting(
-                posting["id"],
-                score=result["score"],
-                skill_fit=result["skill_fit"],
-                interest_fit=result["interest_fit"],
-                reasons="\n".join(result["reasons"]),
-                concerns="\n".join(result["concerns"]),
-            )
-            st.rerun()
         return
 
-    total, skill, interest = st.columns(3)
-    total.metric("Score", f"{posting['score']}/100")
-    skill.metric("Skill fit", posting["skill_fit"])
+    total, interest, skill, chance = st.columns(4)
+    total.metric("Total", f"{posting['score']}/100")
     interest.metric("Interest fit", posting["interest_fit"])
+    skill.metric("Skill fit", posting["skill_fit"])
+    chance.metric("Chance (rough estimate)", chance_text(posting))
 
-    st.write("**Reasons**")
-    for reason in (posting["reasons"] or "").splitlines():
-        st.write("-", reason)
+    # Imported from V1 and not rescored yet
+    if posting["chance"] is None:
+        st.caption("This is the old V1 score. Rescore to get all three parts.")
+        st.write("**Reasons**")
+        show_reasons(posting["reasons"])
+        st.write("**Concerns**")
+        show_reasons(posting["concerns"])
+        return
 
-    st.write("**Concerns**")
-    for concern in (posting["concerns"] or "").splitlines():
-        st.write("-", concern)
+    st.caption(
+        f"Total = {WEIGHTS['interest_fit']:.0%} interest fit "
+        f"+ {WEIGHTS['skill_fit']:.0%} skill fit + {WEIGHTS['chance']:.0%} chance"
+    )
+    interest, skill, chance = st.columns(3)
+    with interest:
+        st.write("**Why this interest fit**")
+        show_reasons(posting["interest_reasons"])
+    with skill:
+        st.write("**Why this skill fit**")
+        show_reasons(posting["skill_reasons"])
+    with chance:
+        st.write("**Why this chance (rough estimate)**")
+        show_reasons(posting["chance_reasons"])
+
+
+# The deadline with the sentence it came from
+def show_deadline(posting):
+    st.write("Deadline:", deadline_text(posting))
+    if posting["deadline_sentence"]:
+        st.caption(f"From the posting: \"{posting['deadline_sentence']}\"")
+    if posting["deadline_flag"] == "year assumed":
+        st.warning("The posting gives no year, so the next upcoming date was used.")
+    if posting["deadline_flag"] == "check this":
+        st.warning("The deadline could not be confirmed from the posting text. Check it yourself.")
 
 
 def show_details(posting):
@@ -164,7 +254,14 @@ def show_details(posting):
         role = st.text_input("Role", value=posting["role"] or "")
         city = st.text_input("City", value=posting["city"] or "")
         link = st.text_input("Link", value=posting["link"] or "")
+        application_start = st.text_input(
+            "Applications open", value=posting["application_start"] or ""
+        )
         deadline = st.date_input("Deadline", value=posting["deadline"])
+        deadline_is_correct = False
+        if posting["deadline_flag"]:
+            deadline_is_correct = st.checkbox("I have checked that this deadline is correct")
+        work_period = st.text_input("Work period", value=posting["work_period"] or "")
         text = st.text_area("Full posting", value=posting["text"], height=400)
         submitted = st.form_submit_button("Save changes")
 
@@ -172,15 +269,18 @@ def show_details(posting):
         if text.strip() == "":
             st.warning("The posting text can't be empty. Nothing was saved.")
         else:
-            update_posting(
+            save_my_changes(
                 posting["id"],
+                deadline_is_correct,
                 status=status,
                 notes=notes,
                 company=company.strip(),
                 role=role.strip(),
                 city=city.strip(),
                 link=link.strip(),
+                application_start=application_start.strip(),
                 deadline=deadline.isoformat() if deadline else None,
+                work_period=work_period.strip(),
                 text=text,
             )
             st.toast("Saved")
@@ -237,7 +337,9 @@ def show_posting(posting):
 
     st.header(posting["company"] or "(no company)")
     st.write(posting["role"] or "No role", "|", posting["city"] or "No city")
-    st.write("Deadline:", deadline_text(posting))
+    show_deadline(posting)
+    st.write("Applications open:", posting["application_start"] or "-")
+    st.write("Work period:", posting["work_period"] or "-")
     st.write("Found:", posting["date_found"])
     if posting["link"] and posting["link"].startswith(("http://", "https://")):
         st.link_button("Open the original posting", posting["link"])
@@ -249,11 +351,13 @@ def show_posting(posting):
 
 # ---------- The page itself ----------
 
+st.set_page_config(page_title="Internship Hunter", layout="wide")
 create_table()
 st.session_state.setdefault("open_id", None)
 st.session_state.setdefault("confirm_draft", False)
 
 st.title("Internship Hunter")
+show_last_run()
 
 # Kept in the sidebar so the choices are remembered while a posting is open
 sort_by = st.sidebar.selectbox("Sort by", ["Score", "Deadline"])

@@ -47,6 +47,15 @@ Rules:
 - Never hide or remove a posting because of a low chance.
 - Handle invalid AI replies without crashing: retry once, then show a clear error.
 
+When a posting is scored, the same AI call also extracts: company, role, city, application start date, application deadline, and work period.
+- For the deadline, also return the exact sentence it came from. Python checks that the sentence exists in the posting text. If the check fails, keep any existing deadline and flag it "check this".
+- If the sentence has a day and month but no year, use the next upcoming date and flag it "year assumed".
+- Show that sentence next to the deadline in the detail view.
+- Never guess. If something isn't in the text, leave it empty.
+- Never overwrite a field I have already filled in or edited myself.
+- When I add a new posting, I only paste the text and the AI fills in the rest.
+- Show the token usage and estimated cost after each run.
+
 Done when: all postings are rescored and I can see why each one got its scores.
 
 ## Milestone 3: Automatic inbox
