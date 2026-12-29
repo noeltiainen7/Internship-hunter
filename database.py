@@ -82,7 +82,7 @@ def create_table():
 
 
 # Saves a new posting and returns its id.
-# Example: add_posting(company="Yara", text="...")
+# Example: add_posting(company="Example Oy", text="...")
 def add_posting(**fields):
     fields.setdefault("status", STATUSES[0])
     fields.setdefault("date_found", date.today().isoformat())

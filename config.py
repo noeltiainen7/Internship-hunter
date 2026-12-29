@@ -1,4 +1,10 @@
 # All settings in one place
+import sys
+
+# True when the app is started with:  python -m streamlit run app.py -- demo
+# The demo uses made-up data from demo.py, and never the AI or my own files.
+DEMO = "demo" in sys.argv[1:]
+DEMO_DATABASE_FILE = "demo.db"
 
 # AI models
 SCORING_MODEL = "claude-haiku-5-5"
@@ -6,7 +12,10 @@ SEARCH_MODEL = "claude-haiku-5-5"
 DRAFT_MODEL = "claude-sonnet-5-6"
 
 # The file where all postings are stored
-DATABASE_FILE = "internships.db"
+DATABASE_FILE = DEMO_DATABASE_FILE if DEMO else "internships.db"
+
+# The student that the postings are compared with
+PROFILE_FILE = "profile_example.txt" if DEMO else "profile.txt"
 
 # The first one is given to every new posting
 STATUSES = [
@@ -18,6 +27,12 @@ STATUSES = [
     "Rejected",
     "Not interested",
 ]
+
+# Marks that tell me to check something in a posting myself
+TEXT_MISSING = "Text missing: paste it in"
+TEXT_INCOMPLETE = "Text may be incomplete"
+CHECK_DATES = "Check the dates"
+POSSIBLE_DUPLICATE = "Possible duplicate"
 
 # Deadlines this many days away or closer are highlighted
 DEADLINE_WARNING_DAYS = 7

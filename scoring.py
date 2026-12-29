@@ -3,13 +3,17 @@ import re
 from datetime import date
 import anthropic
 from dotenv import load_dotenv
-from config import SCORING_MODEL, SEARCH_PRICE, TOKEN_PRICES, WEIGHTS
+import demo
+from config import DEMO, PROFILE_FILE, SCORING_MODEL, SEARCH_PRICE, TOKEN_PRICES, WEIGHTS
 
-load_dotenv()
-client = anthropic.Anthropic()
+# The demo has no connection to the AI at all, so it doesn't need an API key
+if DEMO:
+    client = None
+else:
+    load_dotenv()
+    client = anthropic.Anthropic()
 
-# Reads profile.txt
-with open("profile.txt", encoding="utf-8") as f:
+with open(PROFILE_FILE, encoding="utf-8") as f:
     profile = f.read()
 
 
@@ -138,6 +142,12 @@ In PART 3, check each reason and concern against the profile before you write it
 
 # Asks once and returns the checked reply. Raises ValueError if it can't be used.
 def ask_ai(posting_text, usage):
+    if DEMO:
+        reply = demo.scoring_reply(posting_text)
+        if reply is None:
+            raise ScoringError("The demo has prepared answers only for its own postings.")
+        return reply
+
     message = client.messages.create(
         model=SCORING_MODEL,
         max_tokens=16000,

@@ -1,12 +1,18 @@
-from datetime import date
+import os
+from datetime import date, timedelta
 import streamlit as st
+import demo
 from config import (
     DEADLINE_WARNING_DAYS,
+    DEMO,
+    DEMO_DATABASE_FILE,
     LOW_COMPETITION_FROM,
     MAX_COST_PER_RUN,
     MAX_NEW_POSTINGS_PER_RUN,
     MEDIUM_COMPETITION_FROM,
     STATUSES,
+    TEXT_INCOMPLETE,
+    TEXT_MISSING,
     WEIGHTS,
 )
 from database import (
@@ -18,20 +24,33 @@ from database import (
     get_skipped_links,
     save_ai_result,
     save_my_changes,
+    skip_link,
     update_posting,
 )
 from drafting import write_draft
-from inbox import TEXT_INCOMPLETE, TEXT_MISSING, find_new_internships
-from scoring import ScoringError, new_usage, score_posting
+from inbox import find_new_internships
+from scoring import ScoringError, new_usage, profile, score_posting
 
 
 # ---------- Small helpers ----------
+
+# Shown when something is missing. A normal "-" alone would be drawn as a bullet point.
+NOTHING = "–"
+
 
 # Days until the deadline. Negative if it has passed, None if there isn't one.
 def days_left(posting):
     if not posting["deadline"]:
         return None
     return (date.fromisoformat(posting["deadline"]) - date.today()).days
+
+
+def days_left_text(days):
+    if days == 0:
+        return "today"
+    if days == 1:
+        return "1 day left"
+    return f"{days} days left"
 
 
 def deadline_text(posting):
@@ -41,7 +60,7 @@ def deadline_text(posting):
     elif days < 0:
         text = f":gray[{posting['deadline']} (passed)]"
     elif days <= DEADLINE_WARNING_DAYS:
-        text = f":red-background[**{posting['deadline']} ({days} days left)**]"
+        text = f":red-background[**{posting['deadline']} ({days_left_text(days)})**]"
     else:
         text = posting["deadline"]
 
@@ -54,7 +73,7 @@ def deadline_text(posting):
 # A high ease_of_entry means Low competition.
 def competition_text(posting):
     if posting["ease_of_entry"] is None:
-        return "-"
+        return NOTHING
     if posting["ease_of_entry"] >= LOW_COMPETITION_FROM:
         return "Low"
     if posting["ease_of_entry"] >= MEDIUM_COMPETITION_FROM:
@@ -63,10 +82,12 @@ def competition_text(posting):
 
 
 def number_text(number):
-    return "-" if number is None else str(number)
+    return NOTHING if number is None else str(number)
 
 
 def usage_text(usage):
+    if DEMO:
+        return "Demo: prepared answers, so no tokens were used and nothing was paid."
     return (
         f"Tokens: {usage['input']:,} in, {usage['output']:,} out. "
         f"Web searches: {usage['searches']}. "
@@ -138,6 +159,51 @@ def show_last_run():
         st.error(error)
 
 
+# ---------- Demo ----------
+
+# Puts the made-up postings in the demo's own database.
+# The file name is always the demo's, so this can never delete my real postings.
+def reset_demo():
+    if os.path.exists(DEMO_DATABASE_FILE):
+        os.remove(DEMO_DATABASE_FILE)
+    create_table()
+
+    for start in demo.START_POSTINGS:
+        fields = dict(start)
+        found = date.today() - timedelta(days=fields.pop("days_ago"))
+        posting_id = add_posting(date_found=found.isoformat(), **fields)
+        if fields["text"] != "":
+            save_ai_result(posting_id, score_posting(get_posting(posting_id), new_usage()))
+
+    for link, title, reason in demo.START_SKIPPED:
+        skip_link(link, title, reason)
+
+
+# cache_resource makes Streamlit run this only once each time the demo is started
+@st.cache_resource
+def start_demo():
+    reset_demo()
+
+
+def show_demo_info():
+    st.info(
+        "Demo: the companies, the student and the answers are made up. "
+        "No AI or web search is used, and nothing is paid."
+    )
+
+
+def show_demo_sidebar():
+    with st.sidebar:
+        st.divider()
+        st.write("**The made-up student**")
+        for line in profile.splitlines():
+            st.caption(line)
+        if st.button("Reset demo"):
+            reset_demo()
+            st.session_state.clear()
+            st.rerun()
+
+
 # ---------- Finding new internships ----------
 
 def show_inbox_button():
@@ -145,6 +211,9 @@ def show_inbox_button():
         progress = st.empty()
         st.session_state["inbox_summary"] = find_new_internships(progress.info)
         st.rerun()
+    if DEMO:
+        st.caption("Demo: always finds the same made-up pages, and costs nothing.")
+        return
     st.caption(
         f"Saves at most {MAX_NEW_POSTINGS_PER_RUN} new postings and "
         f"costs at most about {MAX_COST_PER_RUN:.2f} US dollars. Takes a few minutes."
@@ -182,7 +251,7 @@ def show_inbox_summary():
 def show_skipped_links():
     skipped = get_skipped_links()
     if not skipped:
-        st.info("No skipped links.")
+        st.info("No skipped links. Pages that the search reads but doesn't save are listed here.")
         return
 
     st.write("The search doesn't open these again. Clear the list to give them a new chance.")
@@ -201,7 +270,10 @@ def show_list(sort_by, status_filter):
 
     postings = get_all_postings()
     if not postings:
-        st.info("No postings yet. Find new ones, or add one in the next tab.")
+        st.info(
+            "No postings yet. Press \"Find new internships\" above, "
+            "or paste one in the \"Add a posting\" tab."
+        )
         return
 
     # Without a complete text there is nothing fair to score
@@ -216,7 +288,7 @@ def show_list(sort_by, status_filter):
     if status_filter != "All":
         postings = [p for p in postings if p["status"] == status_filter]
     if not postings:
-        st.info("No postings with this status.")
+        st.info(f"No postings with the status {status_filter}. Choose another one in the sidebar.")
         return
 
     if sort_by == "Score":
@@ -224,7 +296,7 @@ def show_list(sort_by, status_filter):
     else:
         postings.sort(key=deadline_order)
 
-    widths = [1, 1, 1, 1.5, 3, 4, 3, 2]
+    widths = [1, 1.4, 1, 2, 3, 3.8, 3, 2]
     titles = ["Total", "Interest", "Skill", "Competition", "Company", "Role", "Deadline", "Status"]
     for column, title in zip(st.columns(widths), titles):
         column.write(f"**{title}**")
@@ -237,7 +309,7 @@ def show_list(sort_by, status_filter):
         competition.write(competition_text(posting))
         if company.button(posting["company"] or "(no company)", key=f"open_{posting['id']}"):
             open_posting(posting["id"])
-        role.write(posting["role"] or "-")
+        role.write(posting["role"] or NOTHING)
         for mark in posting["marks"].splitlines():
             role.write(f":orange[{mark}]")
         deadline.write(deadline_text(posting))
@@ -248,7 +320,11 @@ def show_list(sort_by, status_filter):
 
 def show_add_form():
     with st.form("add"):
-        text = st.text_area("Paste the posting text. The AI fills in the rest.", height=300)
+        text = st.text_area(
+            "Paste the posting text. The AI fills in the rest.",
+            value=demo.SAMPLE_POSTING if DEMO else "",
+            height=300,
+        )
         submitted = st.form_submit_button("Add and score")
 
     if submitted:
@@ -382,7 +458,9 @@ def create_draft(posting, motivation):
     with st.spinner("Writing..."):
         draft = write_draft(posting["text"], motivation)
 
-    if draft.strip() == "":
+    if draft.strip() == "" and DEMO:
+        st.error("The demo has prepared drafts only for its own postings.")
+    elif draft.strip() == "":
         st.error("The AI returned an empty draft, so nothing was changed. Try again.")
     else:
         update_posting(posting["id"], draft=draft)
@@ -448,16 +526,22 @@ def show_posting(posting):
 # ---------- The page itself ----------
 
 st.set_page_config(page_title="Internship Hunter", layout="wide")
+if DEMO:
+    start_demo()
 create_table()
 st.session_state.setdefault("open_id", None)
 st.session_state.setdefault("confirm_draft", False)
 
 st.title("Internship Hunter")
+if DEMO:
+    show_demo_info()
 show_last_run()
 
 # Kept in the sidebar so the choices are remembered while a posting is open
 sort_by = st.sidebar.selectbox("Sort by", ["Score", "Deadline"])
 status_filter = st.sidebar.selectbox("Show status", ["All"] + STATUSES)
+if DEMO:
+    show_demo_sidebar()
 
 if st.session_state["open_id"] is None:
     list_tab, add_tab, skipped_tab = st.tabs(["My postings", "Add a posting", "Skipped links"])

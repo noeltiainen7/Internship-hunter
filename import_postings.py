@@ -51,7 +51,7 @@ for filename in sorted(os.listdir("postings")):
     with open(path, encoding="utf-8") as f:
         text = f.read()
 
-    # "stora enso.txt" becomes "Stora Enso"
+    # "example company.txt" becomes "Example Company"
     company = filename.removesuffix(".txt").title()
 
     # The day the file was last saved

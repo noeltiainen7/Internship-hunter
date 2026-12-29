@@ -1,8 +1,12 @@
-from config import DRAFT_MODEL
+import demo
+from config import DEMO, DRAFT_MODEL
 from scoring import client, profile
 
 
 def write_draft(posting, motivation):
+    if DEMO:
+        return demo.draft(posting, motivation)
+
     prompt = f"""Write a job application letter for this student.
 
 <profile>
