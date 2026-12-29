@@ -45,9 +45,10 @@ FIELDS = {
     "deadline_day": NUMBER_OR_NULL,
     "deadline_month": NUMBER_OR_NULL,
     "deadline_year": NUMBER_OR_NULL,
+    # Comes before the fit scores, so that it is judged without thinking of the profile
+    "ease_of_entry": SCORE_WITH_REASONS,
     "skill_fit": SCORE_WITH_REASONS,
     "interest_fit": SCORE_WITH_REASONS,
-    "chance": SCORE_WITH_REASONS,
 }
 
 REPLY_FORMAT = {
@@ -87,14 +88,19 @@ PART 1: Copy facts from the posting. Never guess. If something is not in the pos
 - deadline_sentence: the sentence that gives the last day to apply, copied exactly, character for character, in its original language
 - deadline_day, deadline_month, deadline_year: the date in that sentence as numbers. If the sentence has no year, deadline_year is null.
 
-PART 2: Give three separate scores from 0 to 100. Be honest and critical.
+PART 2: Judge the competition: how many strong applicants this job is likely to attract.
+- ease_of_entry: 0 to 100, where 0 means very strong competition and 100 means very little competition
+- Judge it only from the posting and the employer: the number of places, how well known the employer is, the location, and how broad or specialised the requirements are. Broad requirements let more people apply, and specialised ones let fewer.
+- Do NOT consider the student's profile here. The score must be the same for any student, and the reasons must not mention the student.
+- If there is little to go on, stay near 50 and say so in the reasons.
+
+PART 3: Compare the student with the job. Give two separate scores from 0 to 100. Be honest and critical.
 - skill_fit: how well the student meets the stated requirements
 - interest_fit: how well the work matches what the student wants to do. Ignore whether they are able to do it.
-- chance: how competitive the student is likely to be against the other applicants. Consider how many places there are, how specialised the role is, the study year or degree the employer seems to expect, how popular the employer is, and what makes this student stand out. This is not skill_fit again: a student can meet every requirement and still have a low chance if hundreds of others do too.
 
-For each score give 2 to 4 short reasons, both for and against. Write the reasons in English and call the student "you". If the posting doesn't say something important, such as the number of places, say that it is unknown.
+For each of the three scores give 2 to 4 short reasons, both for and against. Write the reasons in English. In PART 3, call the student "you". If the posting doesn't say something important, such as the number of places, say that it is unknown.
 
-Check each reason and concern against the profile before you write it. Leave out anything the profile contradicts, and don't list something as missing if the profile mentions it.
+In PART 3, check each reason and concern against the profile before you write it. Leave out anything the profile contradicts, and don't list something as missing if the profile mentions it.
 """
 
 
@@ -201,7 +207,7 @@ def score_posting(posting, usage):
     # One reason per line
     result["interest_reasons"] = "\n".join(reply["interest_fit"]["reasons"])
     result["skill_reasons"] = "\n".join(reply["skill_fit"]["reasons"])
-    result["chance_reasons"] = "\n".join(reply["chance"]["reasons"])
+    result["competition_reasons"] = "\n".join(reply["ease_of_entry"]["reasons"])
 
     for name in ["company", "role", "city"]:
         result[name] = reply[name]

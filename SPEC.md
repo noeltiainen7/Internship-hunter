@@ -37,14 +37,14 @@ Done when: my V1 postings are visible, and status, notes and drafts are still th
 Each posting gets three scores from 0 to 100, each with short reasons:
 - **skill_fit**: how well I meet the stated requirements
 - **interest_fit**: how well the work matches what I want
-- **chance**: how competitive I am likely to be against other applicants. Consider how many places there are, how specialised the role is, the study year or degree they seem to expect, how popular the employer is, and what makes me stand out. Judge something different from skill_fit, not the same thing again.
+- **ease_of_entry**: how little competition the job is likely to have. 100 means very little competition. Judge it only from the posting and the employer: number of places, how well known the employer is, location, and how broad or specialised the requirements are. Do NOT consider my profile. If there is little to go on, stay near 50 and say so.
 
-Total score = 40% interest_fit + 35% skill_fit + 25% chance. Python calculates it, not the AI. Weights are in `config.py`.
+Total score = 40% interest_fit + 35% skill_fit + 25% ease_of_entry. Python calculates it, not the AI. Weights are in `config.py`.
 
 Rules:
-- Show `chance` as Low / Medium / High with reasons, never as a percentage probability. Label it "rough estimate".
+- Show ease_of_entry as Competition: Low / Medium / High with reasons. A high ease_of_entry means Low competition. Never show it as a percentage probability. Label it "rough estimate".
 - Always show the three parts next to the total.
-- Never hide or remove a posting because of a low chance.
+- Never hide or remove a posting because of high competition.
 - Handle invalid AI replies without crashing: retry once, then show a clear error.
 
 When a posting is scored, the same AI call also extracts: company, role, city, application start date, application deadline, and work period.

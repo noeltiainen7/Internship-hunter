@@ -10,18 +10,18 @@ NEW_COLUMNS = {
     "work_period": "TEXT",
     "deadline_sentence": "TEXT",
     "deadline_flag": "TEXT",
-    "chance": "INTEGER",
+    "ease_of_entry": "INTEGER",
     "skill_reasons": "TEXT",
     "interest_reasons": "TEXT",
-    "chance_reasons": "TEXT",
+    "competition_reasons": "TEXT",
     # The names of the fields I have changed myself, such as "company,city"
     "edited_fields": "TEXT NOT NULL DEFAULT ''",
 }
 
 # The AI always replaces these when it scores a posting
 SCORE_FIELDS = [
-    "score", "skill_fit", "interest_fit", "chance",
-    "skill_reasons", "interest_reasons", "chance_reasons",
+    "score", "skill_fit", "interest_fit", "ease_of_entry",
+    "skill_reasons", "interest_reasons", "competition_reasons",
 ]
 
 # The AI fills these in, but never if I have changed them myself.

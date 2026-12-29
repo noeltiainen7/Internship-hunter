@@ -25,12 +25,13 @@ DEADLINE_WARNING_DAYS = 7
 WEIGHTS = {
     "interest_fit": 0.40,
     "skill_fit": 0.35,
-    "chance": 0.25,
+    "ease_of_entry": 0.25,
 }
 
-# Chance is shown as a word: below 40 is Low, 40-69 is Medium, 70 or more is High
-CHANCE_MEDIUM_FROM = 40
-CHANCE_HIGH_FROM = 70
+# ease_of_entry is shown as competition, which goes the other way around:
+# 70 or more is Low competition, 40-69 is Medium, below 40 is High
+LOW_COMPETITION_FROM = 70
+MEDIUM_COMPETITION_FROM = 40
 
 # US dollars per million tokens, from claude.com/pricing on 2026-12-29.
 # If you change SCORING_MODEL, make sure the new model is listed here.

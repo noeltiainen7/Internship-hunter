@@ -1,9 +1,9 @@
 from datetime import date
 import streamlit as st
 from config import (
-    CHANCE_HIGH_FROM,
-    CHANCE_MEDIUM_FROM,
     DEADLINE_WARNING_DAYS,
+    LOW_COMPETITION_FROM,
+    MEDIUM_COMPETITION_FROM,
     STATUSES,
     WEIGHTS,
 )
@@ -45,15 +45,16 @@ def deadline_text(posting):
     return text
 
 
-# Shown as a word, because a number would look like an exact probability
-def chance_text(posting):
-    if posting["chance"] is None:
+# Shown as a word, because it is only a rough estimate.
+# A high ease_of_entry means Low competition.
+def competition_text(posting):
+    if posting["ease_of_entry"] is None:
         return "-"
-    if posting["chance"] >= CHANCE_HIGH_FROM:
-        return "High"
-    if posting["chance"] >= CHANCE_MEDIUM_FROM:
+    if posting["ease_of_entry"] >= LOW_COMPETITION_FROM:
+        return "Low"
+    if posting["ease_of_entry"] >= MEDIUM_COMPETITION_FROM:
         return "Medium"
-    return "Low"
+    return "High"
 
 
 def number_text(number):
@@ -152,17 +153,17 @@ def show_list(sort_by, status_filter):
     else:
         postings.sort(key=deadline_order)
 
-    widths = [1, 1, 1, 1, 3, 4, 3, 2]
-    titles = ["Total", "Interest", "Skill", "Chance", "Company", "Role", "Deadline", "Status"]
+    widths = [1, 1, 1, 1.5, 3, 4, 3, 2]
+    titles = ["Total", "Interest", "Skill", "Competition", "Company", "Role", "Deadline", "Status"]
     for column, title in zip(st.columns(widths), titles):
         column.write(f"**{title}**")
 
     for posting in postings:
-        total, interest, skill, chance, company, role, deadline, status = st.columns(widths)
+        total, interest, skill, competition, company, role, deadline, status = st.columns(widths)
         total.write(f"**{number_text(posting['score'])}**")
         interest.write(number_text(posting["interest_fit"]))
         skill.write(number_text(posting["skill_fit"]))
-        chance.write(chance_text(posting))
+        competition.write(competition_text(posting))
         if company.button(posting["company"] or "(no company)", key=f"open_{posting['id']}"):
             open_posting(posting["id"])
         role.write(posting["role"] or "-")
@@ -201,35 +202,40 @@ def show_scores(posting):
         st.write("Not scored yet.")
         return
 
-    total, interest, skill, chance = st.columns(4)
+    total, interest, skill, competition = st.columns(4)
     total.metric("Total", f"{posting['score']}/100")
     interest.metric("Interest fit", posting["interest_fit"])
     skill.metric("Skill fit", posting["skill_fit"])
-    chance.metric("Chance (rough estimate)", chance_text(posting))
+    competition.metric("Competition (rough estimate)", competition_text(posting))
 
-    # Imported from V1 and not rescored yet
-    if posting["chance"] is None:
-        st.caption("This is the old V1 score. Rescore to get all three parts.")
+    if posting["ease_of_entry"] is None:
+        st.caption("This is an older score without competition. Rescore to update it.")
+    else:
+        st.caption(
+            f"Total = {WEIGHTS['interest_fit']:.0%} interest fit "
+            f"+ {WEIGHTS['skill_fit']:.0%} skill fit "
+            f"+ {WEIGHTS['ease_of_entry']:.0%} ease of entry "
+            f"({posting['ease_of_entry']}/100, where 100 means very little competition)"
+        )
+
+    # Imported from V1 and never rescored
+    if not posting["skill_reasons"]:
         st.write("**Reasons**")
         show_reasons(posting["reasons"])
         st.write("**Concerns**")
         show_reasons(posting["concerns"])
         return
 
-    st.caption(
-        f"Total = {WEIGHTS['interest_fit']:.0%} interest fit "
-        f"+ {WEIGHTS['skill_fit']:.0%} skill fit + {WEIGHTS['chance']:.0%} chance"
-    )
-    interest, skill, chance = st.columns(3)
+    interest, skill, competition = st.columns(3)
     with interest:
         st.write("**Why this interest fit**")
         show_reasons(posting["interest_reasons"])
     with skill:
         st.write("**Why this skill fit**")
         show_reasons(posting["skill_reasons"])
-    with chance:
-        st.write("**Why this chance (rough estimate)**")
-        show_reasons(posting["chance_reasons"])
+    with competition:
+        st.write("**Why this competition (rough estimate)**")
+        show_reasons(posting["competition_reasons"])
 
 
 # The deadline with the sentence it came from
